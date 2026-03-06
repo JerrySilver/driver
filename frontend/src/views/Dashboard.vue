@@ -148,7 +148,7 @@
 
     <!-- 今日概览 -->
     <el-row :gutter="24" class="summary-row">
-      <el-col :xs="24" :md="12">
+      <el-col :xs="24" :md="8">
         <div class="summary-card today-card">
           <div class="summary-icon">
             <el-icon :size="50"><Calendar /></el-icon>
@@ -161,7 +161,20 @@
         </div>
       </el-col>
 
-      <el-col :xs="24" :md="12">
+      <el-col :xs="24" :md="8">
+        <div class="summary-card pending-card">
+          <div class="summary-icon">
+            <el-icon :size="50"><Warning /></el-icon>
+          </div>
+          <div class="summary-content">
+            <div class="summary-label">待处理事件</div>
+            <div class="summary-value">{{ statistics.pending_events }}</div>
+            <div class="summary-desc">已处理率 {{ handledRate }}%</div>
+          </div>
+        </div>
+      </el-col>
+
+      <el-col :xs="24" :md="8">
         <div class="summary-card total-card">
           <div class="summary-icon">
             <el-icon :size="50"><DataAnalysis /></el-icon>
@@ -169,7 +182,7 @@
           <div class="summary-content">
             <div class="summary-label">累计检测事件</div>
             <div class="summary-value">{{ statistics.total_events }}</div>
-            <div class="summary-desc">系统运行良好</div>
+            <div class="summary-desc">误报率 {{ falseAlarmRate }}%</div>
           </div>
         </div>
       </el-col>
@@ -203,7 +216,12 @@ const statistics = ref({
   phone_use_count: 0,
   no_seatbelt_count: 0,
   smoking_count: 0,
-  today_events: 0
+  today_events: 0,
+  pending_events: 0,
+  confirmed_events: 0,
+  false_alarm_events: 0,
+  ignored_events: 0,
+  handled_events: 0
 })
 const devices = ref([])
 const selectedPreviewDeviceId = ref(null)
@@ -313,6 +331,20 @@ const trendBars = computed(() => {
     const height = total === 0 ? 0 : Math.max(8, Math.round((total / max) * 100))
     return { label, total, height }
   })
+})
+
+const handledRate = computed(() => {
+  const total = Number(statistics.value.total_events || 0)
+  if (total <= 0) return 0
+  const handled = Number(statistics.value.handled_events || 0)
+  return Math.round((handled / total) * 100)
+})
+
+const falseAlarmRate = computed(() => {
+  const total = Number(statistics.value.total_events || 0)
+  if (total <= 0) return 0
+  const falseAlarm = Number(statistics.value.false_alarm_events || 0)
+  return Math.round((falseAlarm / total) * 100)
 })
 
 const updateTime = () => {
@@ -806,6 +838,10 @@ onUnmounted(() => {
 
 .total-card {
   background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
+}
+
+.pending-card {
+  background: linear-gradient(135deg, #ffb347 0%, #ffcc33 100%);
 }
 
 .summary-icon {

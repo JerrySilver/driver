@@ -10,6 +10,7 @@ from app.core.database import SessionLocal
 from app.services.device_initializer import ensure_default_usb_camera
 from app.services.inference_manager import InferenceTaskManager
 from app.services.media_storage import get_event_media_storage
+from app.services.schema_initializer import ensure_behavior_event_disposition_columns
 from app.ws import events as ws_events
 from app.ws.manager import EventWebSocketManager
 
@@ -67,6 +68,7 @@ async def startup_event():
     logger.info("应用启动中...")
     loop = asyncio.get_running_loop()
     ensure_default_usb_camera(SessionLocal)
+    ensure_behavior_event_disposition_columns(SessionLocal)
     app.state.ws_manager = EventWebSocketManager(loop)
     app.state.inference_manager = InferenceTaskManager(
         SessionLocal,

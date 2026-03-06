@@ -67,12 +67,19 @@ def init_database():
                 snapshot_url VARCHAR(500),
                 video_url VARCHAR(500),
                 extra_data JSON,
+                disposition_status VARCHAR(20) NOT NULL DEFAULT 'pending',
+                disposition_note TEXT,
+                disposition_by INT,
+                disposition_at DATETIME NULL,
                 created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL,
+                FOREIGN KEY (disposition_by) REFERENCES users(id) ON DELETE SET NULL,
                 INDEX idx_device_id (device_id),
                 INDEX idx_user_id (user_id),
                 INDEX idx_event_type (event_type),
+                INDEX idx_disposition_status (disposition_status),
+                INDEX idx_disposition_by (disposition_by),
                 INDEX idx_created_at (created_at)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
         """)

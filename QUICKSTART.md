@@ -137,6 +137,13 @@ ml/resnet/weights/statefarm_resnet18.pth
 - 真实推理模式下，事件会自动保存截图和前后片段到 `backend/storage/events/...`
 - 接口返回的 `snapshot_url` / `video_url` 可直接被前端访问（默认映射为 `/media/...`）
 - 若 MinIO 可用，会同步上传一份到对象存储；不可用时自动回退本地保存
+- 在“历史事件 / 实时监控”的事件详情中，可使用时间轴拖拽和 `±5s / ±10s` 快进快退回放片段
+- 证据保留采用手动清理：在“系统设置 -> 证据管理（手动）”中点击“执行手动清理”触发，不会自动清理
+
+事件处置闭环说明：
+- 事件支持 4 种处置状态：`pending`（待处理）、`confirmed`（已确认）、`false_alarm`（误报）、`ignored`（忽略）
+- 历史事件页支持单条/批量处置，监控页事件详情支持一键处置
+- 看板会展示待处理量、已处理率与误报率
 
 推理链路说明：
 - YOLO 直接类别映射（如 `phone/cigarette/fatigue/no_seatbelt` 等）会直接转为事件
@@ -177,6 +184,10 @@ cat backend/.env
 - `backend/.env` 中 `DB_HOST/DB_PORT/DB_USER/DB_PASSWORD/DB_NAME` 与本机 MySQL 一致
 - 后端确实在 `8000` 端口运行
 - 前端开发服务运行在 `5173` 且代理目标为 `http://localhost:8000`
+
+可使用“系统设置 -> 运行诊断”一键排查：
+- `执行快速诊断`：检查数据库、模型文件、存储目录、任务管理器状态
+- `含视频源探测`：额外检查启用设备的视频源是否可打开（RTSP/USB）
 
 ### 2.1 前端构建报 Rollup 可选依赖缺失
 如果 `node_modules` 是从其他系统拷贝过来的（如 Windows -> Linux），请在当前系统重新执行：

@@ -454,6 +454,17 @@ class InferenceTaskManager:
                 return
             task._cooldowns[event_type] = now
 
+        metadata_payload = dict(metadata or {})
+        effective_clip_fps = max(1, int(clip_fps or settings.VIDEO_FPS or 1))
+        before_seconds = round(max(0, int(before_frame_count or 0)) / effective_clip_fps, 2)
+        after_seconds = round(max(0, int(after_frame_count or 0)) / effective_clip_fps, 2)
+
+        if frame is not None and frame_index is not None:
+            metadata_payload.setdefault("clip_fps", effective_clip_fps)
+            metadata_payload.setdefault("clip_before_seconds", before_seconds)
+            metadata_payload.setdefault("clip_after_seconds", after_seconds)
+            metadata_payload.setdefault("clip_event_offset_seconds", before_seconds)
+
         event_time = datetime.utcnow()
         snapshot_url = None
         if frame is not None and frame_index is not None:
@@ -472,7 +483,11 @@ class InferenceTaskManager:
             confidence=float(confidence),
             snapshot_url=snapshot_url,
             video_url=None,
-            extra_data=metadata,
+            extra_data=metadata_payload,
+            disposition_status="pending",
+            disposition_note=None,
+            disposition_by=None,
+            disposition_at=None,
         )
         db.add(event)
         db.commit()
@@ -485,7 +500,7 @@ class InferenceTaskManager:
                 event=event,
                 frame=frame,
                 frame_index=frame_index,
-                clip_fps=max(1, int(clip_fps or settings.VIDEO_FPS or 1)),
+                clip_fps=effective_clip_fps,
                 before_frame_count=max(0, int(before_frame_count or 0)),
                 after_frame_count=max(0, int(after_frame_count or 0)),
                 event_time=event_time,
@@ -805,5 +820,9 @@ class InferenceTaskManager:
             "snapshot_url": event.snapshot_url,
             "video_url": event.video_url,
             "extra_data": event.extra_data,
+            "disposition_status": event.disposition_status,
+            "disposition_note": event.disposition_note,
+            "disposition_by": event.disposition_by,
+            "disposition_at": event.disposition_at.isoformat() if event.disposition_at else None,
             "created_at": event.created_at.isoformat() if event.created_at else None,
         }

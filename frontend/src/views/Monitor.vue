@@ -138,7 +138,8 @@
           实时报警：{{ eventDisplayName(latestAlertEvent.event_type) }}（设备 {{ latestAlertEvent.device_id }}）
         </template>
         <template #default>
-          时间：{{ formatDate(latestAlertEvent.created_at) }}，置信度：{{ Number(latestAlertEvent.confidence || 0).toFixed(2) }}
+          时间：{{ formatDate(latestAlertEvent.created_at) }}，置信度：{{ Number(latestAlertEvent.confidence || 0).toFixed(2) }}，
+          状态：{{ dispositionLabel(latestAlertEvent.disposition_status) }}
           <el-button link type="danger" @click="goToEventsPage(latestAlertEvent)">去历史页检索</el-button>
           <el-button link type="primary" @click="openEventDetail(latestAlertEvent)">查看详情</el-button>
         </template>
@@ -158,6 +159,13 @@
             <template #default="{ row }">
               <el-tag :type="eventTagType(row.event_type)">
                 {{ row.event_type }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="状态" width="110">
+            <template #default="{ row }">
+              <el-tag :type="dispositionTagType(row.disposition_status)">
+                {{ dispositionLabel(row.disposition_status) }}
               </el-tag>
             </template>
           </el-table-column>
@@ -203,6 +211,13 @@
               </el-tag>
             </template>
           </el-table-column>
+          <el-table-column label="状态" width="110">
+            <template #default="{ row }">
+              <el-tag :type="dispositionTagType(row.disposition_status)">
+                {{ dispositionLabel(row.disposition_status) }}
+              </el-tag>
+            </template>
+          </el-table-column>
           <el-table-column prop="confidence" label="置信度" width="100">
             <template #default="{ row }">
               {{ Number(row.confidence || 0).toFixed(2) }}
@@ -234,7 +249,30 @@
           {{ Number(currentEvent?.confidence || 0).toFixed(2) }}
         </el-descriptions-item>
         <el-descriptions-item label="时间">{{ formatDate(currentEvent?.created_at) }}</el-descriptions-item>
+        <el-descriptions-item label="处置状态">
+          <el-tag :type="dispositionTagType(currentEvent?.disposition_status)">
+            {{ dispositionLabel(currentEvent?.disposition_status) }}
+          </el-tag>
+        </el-descriptions-item>
+        <el-descriptions-item label="处置时间">{{ formatDate(currentEvent?.disposition_at) }}</el-descriptions-item>
+        <el-descriptions-item label="处置备注">{{ currentEvent?.disposition_note || '-' }}</el-descriptions-item>
       </el-descriptions>
+      <div v-if="isAdmin" class="drawer-actions">
+        <el-space wrap>
+          <el-button size="small" type="success" :loading="dispositionSaving" @click="setCurrentEventDisposition('confirmed')">
+            标记已确认
+          </el-button>
+          <el-button size="small" type="warning" :loading="dispositionSaving" @click="setCurrentEventDisposition('false_alarm')">
+            标记误报
+          </el-button>
+          <el-button size="small" :loading="dispositionSaving" @click="setCurrentEventDisposition('ignored')">
+            标记忽略
+          </el-button>
+          <el-button size="small" :loading="dispositionSaving" @click="setCurrentEventDisposition('pending')">
+            恢复待处理
+          </el-button>
+        </el-space>
+      </div>
       <div class="media-title">事件证据</div>
       <div v-if="!hasMedia(currentEvent)" class="media-empty">暂无截图或视频片段</div>
       <div v-else class="media-grid">
@@ -250,7 +288,38 @@
         </div>
         <div v-if="currentEvent?.video_url" class="media-item">
           <div class="media-item-title">片段</div>
-          <video class="clip-video" controls preload="metadata" :src="resolveMediaUrl(currentEvent.video_url)" />
+          <video
+            ref="clipVideoRef"
+            class="clip-video"
+            controls
+            preload="metadata"
+            :src="resolveMediaUrl(currentEvent.video_url)"
+            @loadedmetadata="handleVideoLoadedMetadata"
+            @timeupdate="handleVideoTimeUpdate"
+            @play="clipPlaying = true"
+            @pause="clipPlaying = false"
+          />
+          <div class="timeline-panel">
+            <div class="timeline-actions">
+              <el-button size="small" @click="seekVideoBy(-10)">-10s</el-button>
+              <el-button size="small" @click="seekVideoBy(-5)">-5s</el-button>
+              <el-button size="small" type="primary" @click="toggleVideoPlayback">
+                {{ clipPlaying ? '暂停' : '播放' }}
+              </el-button>
+              <el-button size="small" @click="seekVideoBy(5)">+5s</el-button>
+              <el-button size="small" @click="seekVideoBy(10)">+10s</el-button>
+            </div>
+            <el-slider
+              :model-value="clipCurrentTime"
+              :max="Math.max(clipDuration, 0.1)"
+              :step="0.1"
+              @input="seekVideoTo"
+            />
+            <div class="timeline-meta">
+              <span>{{ formatDuration(clipCurrentTime) }} / {{ formatDuration(clipDuration) }}</span>
+              <span v-if="eventOffsetSeconds !== null">事件点约在 {{ formatDuration(eventOffsetSeconds) }}</span>
+            </div>
+          </div>
         </div>
       </div>
       <div class="json-title">extra_data</div>
@@ -266,7 +335,7 @@ import { Refresh } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { getDevices } from '@/api/devices'
-import { getEvent, getEvents } from '@/api/events'
+import { getEvent, getEvents, updateEventDisposition } from '@/api/events'
 import { getInferenceStatus, startInference, stopInference } from '@/api/inference'
 
 const POLL_INTERVAL_MS = 3000
@@ -306,6 +375,11 @@ const streamError = ref('')
 const alertHistory = ref([])
 const detailVisible = ref(false)
 const currentEvent = ref(null)
+const clipVideoRef = ref(null)
+const clipDuration = ref(0)
+const clipCurrentTime = ref(0)
+const clipPlaying = ref(false)
+const dispositionSaving = ref(false)
 
 let pollingTimer = null
 let heartbeatTimer = null
@@ -335,6 +409,20 @@ const eventTagType = (eventType) => {
   if (eventType === 'no_seatbelt') return 'info'
   if (eventType === 'smoking') return 'success'
   return 'info'
+}
+
+const dispositionLabel = (status) => {
+  if (status === 'confirmed') return '已确认'
+  if (status === 'false_alarm') return '误报'
+  if (status === 'ignored') return '忽略'
+  return '待处理'
+}
+
+const dispositionTagType = (status) => {
+  if (status === 'confirmed') return 'success'
+  if (status === 'false_alarm') return 'danger'
+  if (status === 'ignored') return 'info'
+  return 'warning'
 }
 
 const formatDate = (value) => {
@@ -369,6 +457,72 @@ const resolveMediaUrl = (rawUrl) => {
 const hasMedia = (eventItem) => {
   if (!eventItem) return false
   return Boolean(eventItem.snapshot_url || eventItem.video_url)
+}
+
+const eventOffsetSeconds = computed(() => {
+  const offset = Number(currentEvent.value?.extra_data?.clip_event_offset_seconds)
+  return Number.isFinite(offset) ? Math.max(0, offset) : null
+})
+
+const formatDuration = (secondsValue) => {
+  const seconds = Math.max(0, Number(secondsValue || 0))
+  if (!Number.isFinite(seconds)) return '00:00'
+
+  const totalSeconds = Math.floor(seconds)
+  const h = Math.floor(totalSeconds / 3600)
+  const m = Math.floor((totalSeconds % 3600) / 60)
+  const s = totalSeconds % 60
+  const pad = (value) => String(value).padStart(2, '0')
+  if (h > 0) return `${pad(h)}:${pad(m)}:${pad(s)}`
+  return `${pad(m)}:${pad(s)}`
+}
+
+const resetVideoState = () => {
+  clipDuration.value = 0
+  clipCurrentTime.value = 0
+  clipPlaying.value = false
+}
+
+const handleVideoLoadedMetadata = () => {
+  const video = clipVideoRef.value
+  if (!video) return
+  clipDuration.value = Number.isFinite(video.duration) ? Math.max(0, video.duration) : 0
+  clipCurrentTime.value = Number.isFinite(video.currentTime) ? Math.max(0, video.currentTime) : 0
+}
+
+const handleVideoTimeUpdate = () => {
+  const video = clipVideoRef.value
+  if (!video) return
+  clipCurrentTime.value = Number.isFinite(video.currentTime) ? Math.max(0, video.currentTime) : 0
+}
+
+const seekVideoTo = (nextValue) => {
+  const video = clipVideoRef.value
+  if (!video) return
+  const target = Math.min(Math.max(0, Number(nextValue || 0)), Math.max(clipDuration.value, 0))
+  video.currentTime = target
+  clipCurrentTime.value = target
+}
+
+const seekVideoBy = (offsetSeconds) => {
+  const video = clipVideoRef.value
+  if (!video) return
+  seekVideoTo((video.currentTime || 0) + Number(offsetSeconds || 0))
+}
+
+const toggleVideoPlayback = async () => {
+  const video = clipVideoRef.value
+  if (!video) return
+
+  try {
+    if (video.paused) {
+      await video.play()
+    } else {
+      video.pause()
+    }
+  } catch (error) {
+    console.debug('切换视频播放状态失败:', error)
+  }
 }
 
 const streamUrl = computed(() => {
@@ -589,7 +743,27 @@ const openEventDetail = async (eventPayload) => {
     currentEvent.value = eventPayload
   }
 
+  resetVideoState()
   detailVisible.value = true
+}
+
+const setCurrentEventDisposition = async (status) => {
+  if (!isAdmin.value || !currentEvent.value?.id) return
+  dispositionSaving.value = true
+  try {
+    await updateEventDisposition(currentEvent.value.id, {
+      status,
+      note: currentEvent.value.disposition_note || ''
+    })
+    currentEvent.value = await getEvent(currentEvent.value.id)
+    await loadRecentEvents()
+    ElMessage.success('事件处置状态已更新')
+  } catch (error) {
+    console.error('更新事件处置状态失败:', error)
+    ElMessage.error('更新事件处置状态失败')
+  } finally {
+    dispositionSaving.value = false
+  }
 }
 
 const handleRealtimeAlert = async (eventPayload) => {
@@ -776,6 +950,8 @@ watch(selectedDeviceId, async () => {
     alertHistory.value = []
     detailVisible.value = false
     currentEvent.value = null
+    dispositionSaving.value = false
+    resetVideoState()
     highlightTimers.forEach((timer) => window.clearTimeout(timer))
     highlightTimers.clear()
     await refreshAll()
@@ -784,6 +960,20 @@ watch(selectedDeviceId, async () => {
     console.error('切换监控设备失败:', error)
   }
 })
+
+watch(
+  () => detailVisible.value,
+  (visible) => {
+    if (!visible) {
+      const video = clipVideoRef.value
+      if (video && !video.paused) {
+        video.pause()
+      }
+      resetVideoState()
+      dispositionSaving.value = false
+    }
+  }
+)
 
 onMounted(async () => {
   try {
@@ -813,6 +1003,12 @@ onUnmounted(() => {
     audioContext.close().catch(() => {})
     audioContext = null
   }
+
+  const video = clipVideoRef.value
+  if (video && !video.paused) {
+    video.pause()
+  }
+  resetVideoState()
 })
 </script>
 
@@ -932,6 +1128,10 @@ onUnmounted(() => {
   justify-content: space-between;
 }
 
+.drawer-actions {
+  margin-top: 12px;
+}
+
 .media-title {
   margin-top: 16px;
   font-weight: 600;
@@ -976,6 +1176,28 @@ onUnmounted(() => {
   max-height: 280px;
   border-radius: 8px;
   background: #000;
+}
+
+.timeline-panel {
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.timeline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.timeline-meta {
+  margin-top: 6px;
+  display: flex;
+  justify-content: space-between;
+  color: #6b7280;
+  font-size: 12px;
 }
 
 .json-title {

@@ -29,3 +29,19 @@ export function getTrendStatistics(period = 'week') {
     params: { period }
   })
 }
+
+export function updateEventDisposition(id, data) {
+  return request({
+    url: `/events/${id}/disposition`,
+    method: 'post',
+    data
+  })
+}
+
+export function batchUpdateEventDisposition(data) {
+  return request({
+    url: '/events/disposition/batch',
+    method: 'post',
+    data
+  })
+}
